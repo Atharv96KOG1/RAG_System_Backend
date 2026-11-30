@@ -42,3 +42,52 @@ def test_upload_rejects_missing_filename(isolated_upload_state):
         _upload(None, b"document contents")
 
     assert exc_info.value.status_code == 400
+
+
+def test_background_ingest_skips_document_removed_before_task_starts(
+    isolated_upload_state,
+    monkeypatch,
+    tmp_path,
+):
+    doc = {"source_path": tmp_path / "report.pdf"}
+    monkeypatch.setattr(documents.state, "documents", {})
+
+    def fail_if_called(*args):
+        raise AssertionError("removed documents should not be ingested")
+
+    monkeypatch.setattr(documents, "ingest_document", fail_if_called)
+
+    documents._ingest_in_background("removed-hash", doc["source_path"], doc)
+
+
+def test_background_ingest_does_not_update_replacement_document(
+    isolated_upload_state,
+    monkeypatch,
+    tmp_path,
+):
+    file_hash = "same-hash"
+    original_doc = {
+        "source_path": tmp_path / "report.pdf",
+        "ingest_status": "pending",
+        "graph_status": "pending",
+        "error": None,
+    }
+    replacement_doc = {
+        "source_path": tmp_path / "report.pdf",
+        "ingest_status": "pending",
+        "graph_status": "pending",
+        "error": None,
+    }
+    monkeypatch.setattr(documents.state, "documents", {file_hash: original_doc})
+    monkeypatch.setattr(documents.state, "_embeddings", object())
+
+    def replace_document(*args):
+        documents.state.documents[file_hash] = replacement_doc
+        return {"graph": None}
+
+    monkeypatch.setattr(documents, "ingest_document", replace_document)
+
+    documents._ingest_in_background(file_hash, original_doc["source_path"], original_doc)
+
+    assert documents.state.documents[file_hash] is replacement_doc
+    assert replacement_doc["ingest_status"] == "pending"
