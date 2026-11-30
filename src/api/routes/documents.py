@@ -53,18 +53,19 @@ def list_documents():
 
 @router.post("", response_model=DocumentListResponse)
 def upload_document(file: UploadFile, background_tasks: BackgroundTasks):
-    if Path(file.filename).suffix.lower() not in ALLOWED_EXTENSIONS:
+    filename = Path(file.filename or "").name
+    if not filename or Path(filename).suffix.lower() not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Only PDF or image files (PNG/JPG/TIFF/BMP/WEBP) are supported.")
 
     file_bytes = file.file.read()
     file_hash = hashlib.md5(file_bytes).hexdigest()[:16]
 
     if file_hash not in state.documents:
-        dest_path = settings.data_dir / file.filename
+        dest_path = settings.data_dir / f"{file_hash}{Path(filename).suffix.lower()}"
         dest_path.write_bytes(file_bytes)
         state.documents[file_hash] = {
             "source_path": dest_path,
-            "filename": file.filename,
+            "filename": filename,
             "entry": None,
             "ingest_status": "pending",
             "graph_status": "pending",
