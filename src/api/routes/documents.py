@@ -25,20 +25,29 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 ALLOWED_EXTENSIONS = {".pdf"} | IMAGE_EXTENSIONS
 
 
-def _ingest_in_background(file_hash: str, dest_path):
-    doc = state.documents[file_hash]
+def _ingest_in_background(file_hash: str, dest_path, doc):
+    if state.documents.get(file_hash) is not doc:
+        return
+
     try:
         entry = ingest_document(str(dest_path), state.embeddings)
     except RagError as exc:
+        if state.documents.get(file_hash) is not doc:
+            return
         doc["ingest_status"] = "failed"
         doc["graph_status"] = "failed"
         doc["error"] = str(exc)
         return
     except Exception:
         logger.exception("Unhandled error ingesting %s", dest_path)
+        if state.documents.get(file_hash) is not doc:
+            return
         doc["ingest_status"] = "failed"
         doc["graph_status"] = "failed"
         doc["error"] = "Something went wrong while processing this document."
+        return
+
+    if state.documents.get(file_hash) is not doc:
         return
 
     doc["entry"] = entry
@@ -63,7 +72,7 @@ def upload_document(file: UploadFile, background_tasks: BackgroundTasks):
     if file_hash not in state.documents:
         dest_path = settings.data_dir / f"{file_hash}{Path(filename).suffix.lower()}"
         dest_path.write_bytes(file_bytes)
-        state.documents[file_hash] = {
+        doc = {
             "source_path": dest_path,
             "filename": filename,
             "entry": None,
@@ -71,7 +80,8 @@ def upload_document(file: UploadFile, background_tasks: BackgroundTasks):
             "graph_status": "pending",
             "error": None,
         }
-        background_tasks.add_task(_ingest_in_background, file_hash, dest_path)
+        state.documents[file_hash] = doc
+        background_tasks.add_task(_ingest_in_background, file_hash, dest_path, doc)
 
     return DocumentListResponse(documents=state.document_list(), active_hashes=state.active_hashes)
 
